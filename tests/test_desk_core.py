@@ -153,6 +153,39 @@ def test_private_tickets_need_read_private():
     assert not authz.can_see(replace(rep, reporter_id=6), priv)
 
 
+def test_the_working_layer_is_shown_to_who_reads_notes_and_not_to_any_token():
+    """The rule: the working layer (notes, proposals, the held assessment, the tracker's number) is
+    read with `read:notes`, on every page and by every route. "It is a token" is not that question:
+    a token that links patches and reads nothing else was shown the ticket page's desk section, and
+    in it the tracker's number on a ticket whose assessment is held."""
+    import inspect
+    from pathlib import Path
+
+    from desk import ui
+    from desk.services import tickets as tsvc
+
+    held = Ticket(
+        id="XE-0003", kind="bounty", visibility="public", source="web", title="t", status="accepted"
+    )
+    linker = _token("write:patch-refs")
+    assert not authz.can(linker, "read:notes", held) and not tsvc.sees_assessment(linker)
+    for reads in (_token("read:public"), _token("write:notes"), _user("reviewer")):
+        assert authz.can(reads, "read:notes", held) and tsvc.sees_assessment(reads)
+    # the page: its desk section is asked for by the permission, which the route works out
+    root = Path(authz.__file__).parent
+    page = (root / "templates" / "ticket.html").read_text(encoding="utf-8")
+    assert "{% if team or working %}" in page
+    assert '"working": can(p, "read:notes", t)' in inspect.getsource(ui.ticket_page)
+    # and "it is a token" is asked in one place, which goes on to ask what the token reads
+    asks = {
+        str(path.relative_to(root))
+        for path in root.rglob("*")
+        if path.suffix in (".py", ".html", ".js") and "is_agent" in path.read_text(encoding="utf-8")
+    }
+    assert asks == {"authz.py", "services/tickets.py"}
+    assert 'p.is_agent and can(p, "read:notes")' in inspect.getsource(tsvc.sees_assessment)
+
+
 def test_require_hides_private_as_404_and_anon_as_401():
     priv = Ticket(id="XE-0001", kind="bounty", visibility="private", source="email", title="t", status="new")
     with pytest.raises(HTTPException) as e:

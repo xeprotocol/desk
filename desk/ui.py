@@ -816,6 +816,10 @@ async def ticket_page(request: Request, tid: str):
             "patches": patches,
             "notes": notes,
             "similar": similar,
+            # who is shown the working layer's section at all: a token that does not read notes (a
+            # link-only token, the outreach token) is shown the page the public is, where "any token"
+            # showed it the tracker's number on a held ticket
+            "working": can(p, "read:notes", t),
             "klass": klass,
             "proposals": proposals,
             "family": family,
