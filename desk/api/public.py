@@ -67,6 +67,7 @@ async def manifest(ctx: Ctx, db: Db):
                 "notes": "POST /v1/tickets/{id}/notes",
                 "proposals": "POST /v1/tickets/{id}/proposals",
                 "patch_refs": "POST /v1/tickets/{id}/patch-refs",
+                "researchers": "GET /v1/researchers (a read:researchers token only)",
                 "auth": "Authorization: Bearer desk_...",
             },
             "team": "/v1/team/*",

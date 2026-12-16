@@ -3,6 +3,11 @@
 An agent recommends; a human decides and speaks. There is no agent scope that sends a reply, sets a
 status, sets an award, or reads a payout address. Tier rulings sit with the `tier` role, which any team
 member can be given, not with every Reviewer.
+
+`read:researchers` is a token of another kind, the outreach team's: it reads who has filed and how to
+reach them (`services.research`), and of the reports what an anonymous reader reads. Beside its own
+row it is in the `read:public` row and in no other, so the working layer, a private report and every
+write stay closed to it, and no role holds it: it is asked with the token or not at all.
 """
 
 from __future__ import annotations
@@ -20,9 +25,13 @@ TEAM_ROLES = ("reviewer", "tier", "treasurer", "admin")
 MATRIX: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "read:public": (
         ("*",),
-        ("read:public", "read:private", "write:notes", "write:proposals", "write:patch-refs"),
+        (
+            "read:public", "read:private", "write:notes", "write:proposals", "write:patch-refs",
+            "read:researchers",
+        ),
     ),
     "read:private": (("*",), ("read:private",)),
+    "read:researchers": ((), ("read:researchers",)),  # contact details: the token's alone, logged
     # the working layer (notes, proposals, the assessment as it changes) is for tokens that read or take
     # part in it; a token that only links patches does not see it (XE-0696)
     "read:notes": (("*",), ("read:public", "read:private", "write:notes", "write:proposals")),

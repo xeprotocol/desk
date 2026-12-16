@@ -45,6 +45,7 @@ from .authz import Principal
 from .canonical import digest, same_secret
 from .models import (
     AGENT_SCOPES,
+    RESEARCH_SCOPE,
     AgentToken,
     Challenge,
     Invite,
@@ -666,6 +667,11 @@ async def issue_token(
     bad = [s for s in scopes if s not in AGENT_SCOPES]
     if bad:
         raise HTTPException(400, f"unknown scopes: {bad}")
+    if RESEARCH_SCOPE in scopes and set(scopes) != {RESEARCH_SCOPE}:
+        # the key that reads contact details is that and nothing else: with `read:public` it would
+        # read the working layer, with `read:private` the sealed reports, and with a write scope it
+        # would sit in a triage runner
+        raise HTTPException(400, f"{RESEARCH_SCOPE} stands alone: issue it as a token of its own")
     if days < 1 or days > 365:
         raise HTTPException(400, "expiry must be 1–365 days")
     raw = TOKEN_PREFIX + new_secret(32)

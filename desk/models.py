@@ -95,7 +95,13 @@ PROPOSAL_FIELDS = (
     "reply_draft",
     "award_xe",   # whole XE; adopting needs the treasurer role, like setting the award directly
 )
-AGENT_SCOPES = ("read:public", "read:private", "write:notes", "write:proposals", "write:patch-refs")
+# A token of another kind, for the outreach team: who has filed and how to reach them
+# (`services.research`). It stands alone on a token (`auth.issue_token`) and an admin grants it
+# (`users.issue`); it is not one of the scopes a triage agent is given.
+RESEARCH_SCOPE = "read:researchers"
+AGENT_SCOPES = (
+    "read:public", "read:private", "write:notes", "write:proposals", "write:patch-refs", RESEARCH_SCOPE,
+)
 ROLES = ("reviewer", "tier", "treasurer", "admin")
 
 

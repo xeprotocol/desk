@@ -4965,6 +4965,168 @@ async def test_stats_count_what_an_anonymous_reader_can(ctx, db):
     assert json.loads(json.dumps(done)) == done  # what `/v1/stats` returns as it stands
 
 
+async def test_researchers_are_read_with_the_outreach_token_and_by_nobody_else(ctx, db, monkeypatch):
+    """The rule: a token is given a reporter's contact details one way, by holding `read:researchers`,
+    and each answer is logged with whose they were. An admin grants that scope and it stands alone
+    on its token. What the token reads of the reports is what an anonymous reader reads; a sealed
+    report is one more report in its account's pace and nothing else. Asked of both ways of reading
+    (`research.listing`, `research.one`) and of every other kind of caller."""
+    from desk.api import agent as agent_api
+    from desk.models import Reporter
+    from desk.services import research
+
+    team = await _team(ctx, db)
+    admin = authz.Principal(kind="user", user=team.user, roles={"admin"})
+    reviewer = await _team(ctx, db, roles=("reviewer",))
+    # granting: an admin, and the scope on its own
+    with pytest.raises(HTTPException) as e:
+        await users.issue(ctx, db, reviewer, reviewer.user, "m", "t", ["read:researchers"], 30)
+    assert e.value.status_code == 403
+    for beside in ("read:public", "read:private", "write:notes"):
+        with pytest.raises(HTTPException) as e:
+            await users.issue(ctx, db, admin, team.user, "m", "t", ["read:researchers", beside], 30)
+        assert e.value.status_code == 400, beside
+    outreach = await _agent(ctx, db, team.user, scopes=("read:researchers",))
+    assert outreach.token.scopes == ["read:researchers"]
+
+    payout = "ab" * 32
+    ada = Reporter(github_login="ada", display_name="Ada", email="ada@example.org", xe_address=payout)
+    bob = Reporter(email="bob@example.org")  # files in private only, and signs in by mail
+    db.add_all([ada, bob])
+    await db.flush()
+
+    async def mk(title, reporter, visibility="public"):
+        spec = tsvc.NewTicket(
+            kind="bounty", title=title, source="web", reporter_id=reporter.id, area="consensus",
+            visibility=visibility,
+        )
+        return await tsvc.create(ctx, db, team.actor, spec)
+
+    fixed, held = await mk("fixed in public", ada), await mk("held in public", ada)
+    sealed = await mk("a title nobody outside reads", bob, visibility="private")
+    await tsvc.set_facts(ctx, db, team, fixed, {"assessed_tier": "high"})
+    await tsvc.set_facts(ctx, db, team, held, {"assessed_tier": "medium"})
+    await tsvc.set_facts(ctx, db, team, sealed, {"assessed_tier": "severe"})
+    for st in ("triaging", "accepted", "patched"):
+        await tsvc.set_status(ctx, db, team, fixed, st)
+        await tsvc.set_status(ctx, db, team, sealed, st)
+    await tsvc.set_status(ctx, db, team, held, "triaging")
+    await tsvc.set_award(ctx, db, team, fixed, 5_000_000_000, approve=True)
+    await tsvc.set_award(ctx, db, team, sealed, 9_000_000_000, approve=True)
+    await tsvc.set_status(ctx, db, team, fixed, "awarded")  # a sealed report is not awarded until disclosed
+
+    monkeypatch.setattr(research, "_cached", None)  # the snapshot is the process's; this database is not
+    got = await research.listing(ctx, db, outreach)
+    assert (got["total"], got["count"], got["offset"]) == (2, 2, 0)
+    assert [r["id"] for r in got["researchers"]] == [ada.id, bob.id]  # the most awarded in public first
+    a, b = got["researchers"]
+    assert (a["name"], a["github_login"], a["email"]) == ("Ada", "ada", "ada@example.org")
+    assert a["github_url"] == "https://github.com/ada" and a["reports_url"] == f"/v1/researchers/{ada.id}"
+    assert a["public"] == {
+        "reports": 2, "open": 1, "fixed": 1, "fixed_by_tier": {"high": 1}, "closed": {},
+        "awarded": 1, "award_xe": 5_000_000_000,
+    }
+    assert a["pace"]["reports"] == 2 and a["signal"]["label"] in research.SIGNALS and a["signal"]["why"]
+    # the sealed report: counted in the pace, and nowhere else, award and tier included
+    assert (b["name"], b["github_login"], b["github_url"]) == (None, None, None)
+    assert b["email"] == "bob@example.org"
+    assert b["pace"]["reports"] == 1 and b["text"] == {"read": 0, "laid_out": 0, "plain": 0}
+    assert b["public"] == {
+        "reports": 0, "open": 0, "fixed": 0, "fixed_by_tier": {}, "closed": {}, "awarded": 0, "award_xe": 0,
+    }
+    flat = json.dumps(got)
+    assert json.loads(flat) == got
+    for kept in (payout, "xe_address", "payout", "nobody outside reads", "severe", "9000000000", sealed.id):
+        assert kept not in flat, kept
+
+    # one researcher: their public reports as the list serves them to a reader outside the team
+    one = await research.one(ctx, db, outreach, ada.id)
+    shown = {r["id"]: r for r in one["reports"]}
+    assert set(shown) == {fixed.id, held.id} and one["total"] == 2 and one["researcher"] == a
+    assert shown[fixed.id]["assessed_tier"] == "high" and shown[fixed.id]["award_xe"] == 5_000_000_000
+    assert shown[held.id]["assessed_tier"] is None, "a held assessment is the team's"
+    for team_only in ("draft", "mainnet_gate", "payout_address", "queued", "body"):
+        assert team_only not in shown[held.id], team_only
+    theirs = await research.one(ctx, db, outreach, bob.id)
+    assert theirs["reports"] == [] and theirs["total"] == 0 and theirs["researcher"]["email"] == b["email"]
+    for nobody in (10**6, 2**63):  # an id nobody holds is not a question for the database
+        with pytest.raises(HTTPException) as e:
+            await research.one(ctx, db, outreach, nobody)
+        assert e.value.status_code == 404
+
+    # the rest of the desk is to this token what it is to an anonymous reader
+    assert not tsvc.sees_assessment(outreach) and not authz.can(outreach, "read:notes", fixed)
+    with pytest.raises(HTTPException) as e:
+        await tsvc.get_for(db, outreach, sealed.id)
+    assert e.value.status_code == 404
+    listed = await tsvc.list_tickets(db, ctx.config, outreach, tsvc.Filters(status="all"))
+    assert {t.id for t in listed} == {fixed.id, held.id}
+    # nobody else is answered, by either way of reading, and a refusal is not an answer to log
+    triager = await _agent(
+        ctx, db, team.user, scopes=("read:public", "read:private", "write:notes", "write:proposals")
+    )
+    filer = authz.Principal(kind="reporter", reporter_id=ada.id)
+    # the desk itself may do everything else; an answer here is logged against a token or not given
+    refused = (
+        (authz.ANON, 401), (team, 403), (reviewer, 403), (triager, 403), (filer, 403), (authz.SYSTEM, 403),
+    )
+    for who, code in refused:
+        for ask in (research.listing(ctx, db, who), research.one(ctx, db, who, ada.id)):
+            with pytest.raises(HTTPException) as e:
+                await ask
+            assert e.value.status_code == code, (who.kind, code)
+    with pytest.raises(HTTPException) as e:
+        await research.listing(ctx, db, outreach, signal="human")
+    assert e.value.status_code == 400
+
+    # an address its owner takes off the account is gone from the next answer, snapshot or not
+    ada.email = ""
+    await db.flush()
+    reachable = await research.listing(ctx, db, outreach, has_email=True)
+    assert [r["id"] for r in reachable["researchers"]] == [bob.id] and reachable["total"] == 1
+    assert research.contact(ada)["email"] is None
+    paged = await research.listing(ctx, db, outreach, offset=1, limit=1)
+    assert [r["id"] for r in paged["researchers"]] == [bob.id] and (paged["count"], paged["total"]) == (1, 2)
+
+    # every answer is in the log against the token and its owner, in the team's view of it only
+    seen = await EventLog.page(db, 0, 50, kind="token.researchers", public_only=False)
+    assert len(seen) == 5 and all(not ev.public and ev.actor == outreach.actor for ev in seen)
+    by = {"token": outreach.token.id, "owner": team.user.id}
+    first = {
+        **by, "signal": None, "has_email": None, "offset": 0, "limit": 100,
+        "reporters": [ada.id, bob.id], "emails": 2,  # whose, so "who was given this address" has an answer
+    }
+    assert seen[-1].payload == first
+    assert seen[-2].payload == {**by, "reporter": ada.id, "emails": 1}
+    assert seen[0].payload == {
+        **by, "signal": None, "has_email": None, "offset": 1, "limit": 1, "reporters": [bob.id], "emails": 1,
+    }
+    assert await EventLog.page(db, 0, 50, kind="token.researchers", public_only=True) == []
+    assert public_payload("token.researchers", first) == by
+
+    # the sites: the two routes are the service's and commit what it logged; the service asks who is
+    # calling before anything else; and one function puts a reporter's email in an answer
+    routes = ((agent_api.researchers, "research.listing("), (agent_api.researcher, "research.one("))
+    for route, read in routes:
+        src = inspect.getsource(route)
+        assert -1 < src.index(read) < src.index("await db.commit()"), route.__name__
+    for read in (research.listing, research.one):
+        body = inspect.getsource(read).split('"""', 2)[2]
+        assert body.lstrip().startswith("_asked(p)"), read.__name__
+        assert body.count("_logged(") == 1 and "_row(" in body, read.__name__
+    asked = inspect.getsource(research._asked)
+    assert "require(p, RESEARCH_SCOPE)" in asked and "p.token is None" in asked
+    assert inspect.getsource(research._row).count("contact(r)") == 1
+    served = {
+        str(path.relative_to(ROOT / "desk"))
+        for path in (ROOT / "desk").rglob("*.py")
+        if re.search(r'"email": r\.email', path.read_text(encoding="utf-8"))
+    }
+    # `reporters.to_dict` is the reporter's own account, served to that reporter
+    assert served == {"services/reporters.py", "services/research.py"}
+    assert "build_research_brief(" in inspect.getsource(agent_api._brief)
+
+
 async def test_mailed_reports_are_filed_private_with_their_sender_and_only_once(ctx, db):
     """A report that came by email is a private ticket with its sender as the reporter, filed once
     however often the export is run; a mail that follows another is a note on that ticket, said to be

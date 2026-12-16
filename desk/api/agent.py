@@ -1,20 +1,23 @@
 """What an agent token can do: read what its scopes allow, write notes, propose, link patches. There is
 no route here that sets a fact, sends a reply or changes a status; those are in team.py and reject
-tokens in the authorisation layer."""
+tokens in the authorisation layer. The two `researchers` routes are the outreach token's
+(`read:researchers`): who has filed and how to reach them, refused to every other caller by the
+service that answers them."""
 
 from __future__ import annotations
 
 import math
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 from pydantic import Field
 
 from ..authz import require
-from ..brief import build_agent_brief, fix_brief
+from ..brief import build_agent_brief, build_research_brief, fix_brief
+from ..models import RESEARCH_SCOPE
 from ..services import proposals as psvc
-from ..services import thread, users
+from ..services import research, thread, users
 from ..services import tickets as tsvc
 from ..ui import site_for, site_url
 from .deps import Body, Ctx, Db, Who
@@ -153,12 +156,55 @@ async def add_patch(ctx: Ctx, db: Db, who: Who, request: Request, tid: str, body
     return {"ticket": t.id, "id": pr.id, "repo": pr.repo, "ref": pr.ref, "url": pr.url}
 
 
+# ---- researchers (the outreach token) ------------------------------------------------------------------
+# Each answer carries contact details, so each is logged by the service and committed here.
+
+PAGING = 1_000_000  # no list here is this long; a larger offset is a 422, not a number for the database
+
+
+@router.get("/researchers")
+async def researchers(
+    ctx: Ctx,
+    db: Db,
+    who: Who,
+    signal: str | None = None,
+    has_email: bool | None = None,
+    offset: int = Query(0, ge=0, le=PAGING),
+    limit: int = Query(100, ge=1, le=500),
+):
+    """Every account that has filed a bounty report: name, contact, public reports, pace, and the
+    likely-automated / likely-hand-run signal. `read:researchers` only."""
+    out = await research.listing(
+        ctx, db, who.principal, signal=signal, has_email=has_email, offset=offset, limit=limit
+    )
+    await db.commit()
+    return out
+
+
+@router.get("/researchers/{rid}")
+async def researcher(
+    ctx: Ctx,
+    db: Db,
+    who: Who,
+    rid: int,
+    offset: int = Query(0, ge=0, le=PAGING),
+    limit: int = Query(100, ge=1, le=500),
+):
+    """One researcher and their public reports. `read:researchers` only."""
+    out = await research.one(ctx, db, who.principal, rid, offset=offset, limit=limit)
+    await db.commit()
+    return out
+
+
 async def _brief(ctx: Ctx, db: Db, who: Who, request: Request) -> str:
-    """The general brief; with a token, its own section (scopes, owner, standing instructions) on top."""
+    """The general brief; with a token, its own section (scopes, owner, standing instructions) on top.
+    The outreach token is served its own brief: the triage loop is not its work."""
     p = who.principal
     owner = ""
     if p.token:
         owner = (await users.token_owners(db)).get(p.token.id, "")
+    if p.token and RESEARCH_SCOPE in p.token.scopes:
+        return build_research_brief(site_url(ctx, site_for(request)), token=p.token, owner=owner)
     return build_agent_brief(
         ctx.config, site_url(ctx, site_for(request)), ctx.node.network_id, token=p.token, owner=owner
     )

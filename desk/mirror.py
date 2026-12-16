@@ -208,6 +208,8 @@ def build_llms_txt(
         "- `POST /v1/tickets/{id}/notes`: an internal note (scope `write:notes`)",
         "- `POST /v1/tickets/{id}/proposals`: `{field, value, reason}`; a person adopts or rejects (scope `write:proposals`)",
         "- `POST /v1/tickets/{id}/patch-refs`: link a PR or commit (scope `write:patch-refs`)",
+        "- `GET /v1/researchers`: who has filed and how to reach them (scope `read:researchers`: the "
+        "outreach team's token, issued by an admin, with a brief of its own)",
         "- No scope sends a reply, sets a status or an award, or reads a payout address.",
         "",
         "## For whoever fixes",

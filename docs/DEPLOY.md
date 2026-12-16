@@ -128,6 +128,12 @@ docker compose exec app desk tokens issue cto@xe.network claude-fable-5.1 --labe
 
 Or on `/team/tokens`. The token is shown once. An agent then reads `https://bounty.xe.network/llms.txt` and calls `/v1` with `Authorization: Bearer desk_…`.
 
+The outreach token (`read:researchers`: who has filed and their contact details; see the guide, §6) is issued the same way, with that scope alone (on `/team/tokens` only an admin can):
+
+```sh
+docker compose exec app desk tokens issue cto@xe.network claude-fable-5.1 --label outreach --scopes read:researchers --days 30
+```
+
 ## 7. Day to day
 
 Schema changes ship as Alembic migrations; the `migrate` service runs them on every `up`. Routine update:

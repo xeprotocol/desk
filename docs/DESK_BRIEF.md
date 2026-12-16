@@ -142,9 +142,11 @@ GET    /v1/tickets/{id}/attachments/{n}       PoC download, scoped
 POST   /v1/tickets/{id}/patch-refs            link a PR or commit
 GET    /v1/export/triage.md                   the BOUNTY_TRIAGE.md shape, live
 GET    /v1/events?since=                      firehose for the owner's agent, SSE at /v1/events/stream
+GET    /v1/researchers                        who has filed and how to reach them; read:researchers only
+GET    /v1/researchers/{id}                   one researcher and their public reports; read:researchers only
 ```
 
-Scopes: `read:public`, `read:private`, `write:notes`, `write:proposals`, `write:patch-refs`. There is no agent scope that sends a reply, sets a status, sets an award, or reads a payout address. An agent's token can see a private report's PoC only if its owner can and granted it.
+Scopes: `read:public`, `read:private`, `write:notes`, `write:proposals`, `write:patch-refs`. There is no agent scope that sends a reply, sets a status, sets an award, or reads a payout address. An agent's token can see a private report's PoC only if its owner can and granted it. A sixth scope, `read:researchers`, is not a triage scope: it is the outreach team's token, on its own, issued by an admin, and reads who has filed and how to reach them (the guide, §6).
 
 An agent's typical loop: pull `new` tickets, read the report against the tree, post a note with its reading, propose tier, verdict, duplicate, the existing internal ticket if one already covers it, and both efforts, link any community PR it judges relevant. The human adopts in bulk from the list view. This is what produced `BOUNTY_TRIAGE.md` by hand, and what the engineering pass then corrected in five places; the API makes both halves the daily default.
 

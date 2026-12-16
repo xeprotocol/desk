@@ -12,7 +12,7 @@ from .. import auth
 from ..auth import clean_lookup
 from ..authz import Principal
 from ..context import Context
-from ..models import ROLES, AgentToken, Passkey, Session, User
+from ..models import RESEARCH_SCOPE, ROLES, AgentToken, Passkey, Session, User
 from .tickets import utcnow
 
 
@@ -163,6 +163,9 @@ async def issue(
         raise HTTPException(403, "only an admin issues a token for someone else")
     if "read:private" in scopes and not p.roles:
         raise HTTPException(403, "read:private can only be granted by a team member")
+    if RESEARCH_SCOPE in scopes and "admin" not in p.roles:
+        # every reporter's contact details: a team member does not hand that to a tool by themselves
+        raise HTTPException(403, f"{RESEARCH_SCOPE} is granted by an admin")
     t, raw = await auth.issue_token(db, owner, model_id, label, scopes, days, instructions)
     await ctx.events.append(
         db,

@@ -205,6 +205,81 @@ def test_system_principal_can_everything_and_is_named_desk():
         assert authz.can(authz.SYSTEM, perm)
 
 
+def test_the_outreach_scope_reads_researchers_and_what_the_public_reads_and_nothing_else():
+    """The rule: `read:researchers` is the outreach token's and nobody else's, and it adds contact
+    details to what an anonymous reader has, nothing more. Asked of every permission in the matrix,
+    so one added later is refused to it until someone decides otherwise."""
+    tok = _token("read:researchers")
+    for perm in authz.MATRIX:
+        assert authz.can(tok, perm) == (perm in ("read:researchers", "read:public")), perm
+    priv = Ticket(id="XE-0001", kind="bounty", visibility="private", source="email", title="t", status="new")
+    pub = Ticket(id="XE-0002", kind="bounty", visibility="public", source="github", title="t", status="new")
+    assert authz.can_see(tok, pub) and not authz.can_see(tok, priv)
+    assert not authz.can(tok, "read:notes", pub), "the working layer is not the public's"
+    # nobody else holds it: no other scope, no role, no reporter, nobody anonymous
+    for scope in AGENT_SCOPES:
+        assert authz.can(_token(scope), "read:researchers") == (scope == "read:researchers"), scope
+    assert not authz.can(_user(*authz.TEAM_ROLES), "read:researchers")
+    assert not authz.can(authz.Principal(kind="reporter", reporter_id=5), "read:researchers")
+    assert not authz.can(authz.ANON, "read:researchers")
+    with pytest.raises(HTTPException) as e:
+        authz.require(authz.ANON, "read:researchers")
+    assert e.value.status_code == 401
+    with pytest.raises(HTTPException) as e:
+        authz.require(_user("admin"), "read:researchers")
+    assert e.value.status_code == 403
+
+
+def test_a_researchers_signal_is_read_from_pace_and_layout():
+    """The signal's own arithmetic, and that reading a body's layout costs its length: a body is a
+    reporter's text and every public one is read."""
+    from datetime import datetime, timedelta, timezone
+
+    from desk.services import research
+
+    t0 = datetime(2026, 11, 1, 9, 0, tzinfo=timezone.utc)
+    burst = research.pace([t0 + timedelta(minutes=2 * i) for i in range(12)])
+    assert (burst["reports"], burst["most_in_24h"], burst["within_5_min"]) == (12, 12, 11)
+    assert (burst["first"], burst["last"]) == ("2026-11-01", "2026-11-01")
+    slow = research.pace([t0 + timedelta(days=3 * i) for i in range(4)])
+    assert (slow["reports"], slow["most_in_24h"], slow["within_5_min"], slow["hours_of_day"]) == (4, 1, 0, 1)
+    # a naive time is UTC, as the database's are read
+    assert research.pace([t0.replace(tzinfo=None)])["first"] == "2026-11-01"
+
+    typed = "I sent 5 XE from the wallet page and the balance went down twice. Steps below, then my node log."
+    laid = "\n".join(
+        ["## Summary", "x", "## Impact", "y", "## Steps", "**Severity**: high", "- **Area**: p2p",
+         "**Fix**: bound it", "```", "go test ./...", "```"]
+    ) + "z" * 2500
+    assert research.layout_marks(typed) == 0 <= research.PLAIN
+    assert research.layout_marks(laid) == 4 >= research.LAID_OUT
+    cited = "see `node/sync.go`, p2p/peer.go:41, p2p/peer.go:77 and core/block.go:9 for the four sites"
+    assert research.layout_marks(cited) == 1
+
+    none = {"read": 0, "laid_out": 0, "plain": 0}
+    assert research.signal_of(burst, none)[0] == research.AUTOMATED
+    assert research.signal_of(burst, {"read": 3, "laid_out": 0, "plain": 3})[0] == research.AUTOMATED
+    assert research.signal_of(slow, {"read": 2, "laid_out": 1, "plain": 1})[0] == research.HAND_RUN
+    assert research.signal_of(slow, {"read": 3, "laid_out": 2, "plain": 1})[0] == research.UNCLEAR
+    assert research.signal_of(slow, none)[0] == research.UNCLEAR
+    for p, text in ((burst, none), (slow, none), (slow, {"read": 2, "laid_out": 0, "plain": 2})):
+        label, why = research.signal_of(p, text)
+        assert label in research.SIGNALS and why and all(isinstance(w, str) for w in why)
+    around = research.pace([t0 + timedelta(hours=7 * i) for i in range(24)])
+    assert around["most_in_24h"] < research.BURST and around["hours_of_day"] == 24
+    assert research.signal_of(around, none)[0] == research.AUTOMATED
+
+    # the longest report the form takes, made of what each pattern would run along
+    for hostile in ("a" * 60_000, "." * 60_000, "\n" * 60_000, " " * 60_000, "`" * 60_000,
+                    "*" * 60_000, "#" * 60_000, ("a/" * 40 + ".") * 700, ("a" * 79 + ".g ") * 700,
+                    ("`" + "a." * 40) * 700, ("\n \t- **" + "b" * 39) * 1200):
+        started = time.perf_counter()
+        research.layout_marks(hostile)
+        assert time.perf_counter() - started < 1.0, hostile[:12]
+    # the whole body's length is told beside its start, where only the start was read
+    assert research.layout_marks("short", 2500) == 1 and research.layout_marks("short") == 0
+
+
 # ---- status machine ---------------------------------------------------------------------------------
 
 

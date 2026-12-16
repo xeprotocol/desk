@@ -19,6 +19,7 @@
       {% for s in ("read:public", "read:private", "write:notes", "write:proposals", "write:patch-refs") %}
       <label style="display:inline-flex; gap:6px; align-items:center; margin:0; text-transform:none; font:inherit; color:var(--fg)"><input type="checkbox" name="scopes" value="{{ s }}" {{ "checked" if s in ("read:public", "write:notes", "write:proposals") }}> <code>{{ s }}</code></label>
       {% endfor %}
+      {% if is_admin %}<label style="display:inline-flex; gap:6px; align-items:center; margin:0; text-transform:none; font:inherit; color:var(--fg)"><input type="checkbox" name="scopes" value="read:researchers"> <code>read:researchers</code> <span class="k">outreach: who has filed and their contact details. On its own; untick the rest.</span></label>{% endif %}
     </div>
     <label style="margin-top:14px">Standing instructions <span class="k">optional</span></label>
     <textarea name="instructions" placeholder="What this agent should focus on or leave alone. Returned by GET /v1/me and folded into its brief; e.g. “Only p2p-sync and node-api tickets. Never propose status.”" style="min-height:72px"></textarea>
