@@ -69,6 +69,32 @@ def test_event_hash_is_domain_separated_and_deterministic():
     assert event_hash(0, 1, "k", "desk", {"x": 1}, "0" * 64, v=1) == digest(DOMAIN_EVENT, base).hex()
 
 
+def test_a_reporters_address_in_the_log_is_the_teams_to_read_under_any_key():
+    """The rule: an email, a key or an IP of a reporter's in a log payload is served to the team and
+    to nobody else, under whatever key it was written. A token that reads private tickets reads the
+    whole log through `public_payload`, and was served the email a reporter had taken off their
+    account: `reporter.unlinked` wrote it under `value`. Asked of every reporter event the desk
+    writes, so a key added later is named here as harmless or is dropped."""
+    import re
+    from pathlib import Path
+
+    from desk.log import public_payload
+
+    for kind, value in (("email", "ada@example.org"), ("xe", "ab" * 32), ("github", "ada")):
+        assert public_payload("reporter.unlinked", {"kind": kind, "value": value}) == {"kind": kind}
+    harmless = {"how", "n", "ticket", "tickets", "into", "other", "kind"}  # ids, counts and vocabulary
+    written = re.compile(r'"(reporter\.[a-z_]+)",.*?\{(\s*"\w+":.*?)\}', re.S)
+    sites = []
+    for path in sorted(Path(authz.__file__).parent.rglob("*.py")):
+        for kind, payload in written.findall(path.read_text(encoding="utf-8")):
+            sites.append(kind)
+            for key in re.findall(r'"(\w+)":', payload):
+                assert key in harmless or public_payload(kind, {key: "x"}) == {}, (path.name, kind, key)
+    assert len(sites) >= 11, sites  # an empty walk asserts nothing
+    carry = {"reporter.unlinked", "reporter.login", "reporter.payout_bound", "reporter.payout_unbound"}
+    assert carry <= set(sites)
+
+
 # ---- authz ------------------------------------------------------------------------------------------
 
 

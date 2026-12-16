@@ -359,6 +359,10 @@ HELD_PAYLOAD_KEYS = {
     # that an award was set or changed, and neither what it is nor whether it is approved. The steps
     # are a published table, so the amount alone names the tier while it is held, and the step after
     "ticket.award": frozenset({"tier", "step", "award_xe", "approved"}),
+    # what a reporter took off their account is the email or the key itself, under `value`: the team's
+    # to read, as `email` and `address` are under their own names (`TEAM_ONLY_KEYS`). A token that
+    # reads private tickets reads this log, and was served the address
+    "reporter.unlinked": frozenset({"value"}),
 }
 
 # What a reporter is shown of their own private ticket's log: the record of what happened to it, not the
